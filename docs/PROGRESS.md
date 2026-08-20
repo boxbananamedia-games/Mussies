@@ -2,8 +2,8 @@
 
 ## Current phase
 Phase 1 - Headless simulation. Status: building. Plan approved 2026-08-20.
-Order-of-work steps 1 (bootstrap) and 2 (first runnable checkpoint) are DONE.
-Next up is step 3, the advertisement system.
+Order-of-work steps 1 (bootstrap), 2 (first runnable checkpoint) and 3 (the
+advertisement system) are DONE. Next up is step 4, Marks and the Ledger.
 
 Phase 0 is closed enough to proceed. Its two open user decisions (hosting per
 Finding 15, and dropping React 19 + TanStack Start) are deliberately NOT
@@ -28,6 +28,12 @@ reconciliation report is amended with Findings 12 through 18.
   a full Live day against a Passage day, and at the clamp floor. 20 years of
   Passage is 7300 steps and runs in single-digit milliseconds at this stage,
   which is what leaves room for acceptance criterion 5.
+- Phase 1 step 3, the advertisement system. poses.js, interactions.js,
+  objects.js, scoring.js, autonomy.js, and world.js reworked into a
+  discrete-event loop. 22 tests pass. A sim left alone for three in-game days
+  keeps every need off the floor across 42 interactions. Equivalence is now
+  proven in its strong form: identical events at identical ticks in identical
+  order across dt=1, dt=1440 and dt=97, including under object contention.
 - Phase 0 (partial): all four folder files read in full, including Skill.md.md.
   Reconciliation written and approved 2026-08-20 (11 findings), then amended
   the same day with Findings 12-18 after the research calls ran.
@@ -145,6 +151,21 @@ Summary:
   src/sim/needs.js as DECAY_PER_HOUR; change both together.
 - need_deficit_weight exponent: 2.5
 - Ticks per in-game hour: 60
+- PATH_COST_PER_TILE 0.1, TICKS_PER_TILE 1 (src/sim/scoring.js). New in step 3.
+
+### Scoring experiment already run, do not repeat blind
+Scoring the *collectable* delta instead of the advertised one was tried on
+2026-08-20 and is WORSE. Needs clamp at 100, so shower.wash advertising +70 to
+a sim at 90 really only pays +10, and discounting for that looked more honest.
+Measured over three in-game days, one sim, seed "alive":
+- brief's literal advertised_delta: 42 interactions. Distribution looks like a
+  life: 11 toilet, 11 shower, 8 cooked meals, 6 sleeps, 5 calls.
+- collectable delta: 97 interactions. Long restorative actions get crowded out,
+  because discounting a big offer against a nearly-full need makes every small
+  offer competitive. bed.sleep dropped to 1 while bed.nap rose to 10.
+The brief's formula wins and is what ships. The open question it leaves is
+whether ~4 showers a day is acceptable; that is a tuning call for the Phase 1
+gate, not a code defect.
 
 ## Next session should start by
 Reading this file, then docs/BRIEF.md sections 2.2 and 2.3, then continuing

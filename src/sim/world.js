@@ -4,30 +4,61 @@
 // tickWorld(world, DT_LIVE), Passage mode calls tickWorld(world, DT_PASSAGE),
 // and the only legal place to know the difference is the renderer.
 //
-// Phase 1 step 2 scope: time advances, ages advance, needs decay. Advertisements
-// (step 3), Marks (step 4), genetics and propagation (step 5) and the chronicle
-// (step 6) hook into the marked seams below. The dt-agnostic contract is the
-// thing to preserve when they do: continuous quantities integrate over dt,
-// discrete events must be driven from a scheduled tick and not from "once per
-// call", or a coarse step will silently skip them.
+// The loop is discrete-event rather than fixed-step. Continuous quantities
+// (needs, age) integrate over the slice; discrete ones (an interaction
+// finishing) happen at an exact boundary. So the world advances to the next
+// boundary, resolves it, and repeats until dt is used up. One step of a whole
+// day runs the same interactions in the same order as 1440 steps of a minute.
+//
+// Phase 1 step 3 scope: needs, advertisements, scoring, autonomy. Marks
+// (step 4), genetics and propagation (step 5) and chronicle prose (step 6) hook
+// into the marked seams.
 
 import { makeRng } from "./rng.js";
 import { createNeeds, decayNeeds } from "./needs.js";
 import { TICKS_PER_YEAR } from "./time.js";
+import { OBJECTS, allAdvertisements, createObjectState } from "./objects.js";
+import { resolvePose } from "./poses.js";
+import {
+  EPS,
+  beginActivity,
+  nextBoundary,
+  advanceActivity,
+  resolveBoundaries,
+} from "./autonomy.js";
+
+// A single dt must not resolve more boundaries than this. It is a runaway
+// guard, not a design limit: a zero-duration interaction or a mutex that never
+// releases would otherwise spin forever inside one call.
+const MAX_BOUNDARIES_PER_CALL = 1_000_000;
 
 /**
  * @param {object} opts
  * @param {string} opts.seed the world seed. Every chronicle is reproducible
  *   from this string alone.
+ * @param {function|null} opts.onEvent optional sink for simulation events. Left
+ *   null, events are counted but not retained, which is what keeps a 100 year
+ *   run from growing without bound.
  */
-export function createWorld({ seed = "the-long-line" } = {}) {
-  return {
+export function createWorld({ seed = "the-long-line", objects = OBJECTS, onEvent = null } = {}) {
+  const world = {
     seed: String(seed),
     rng: makeRng(seed),
     tick: 0,
     sims: [],
     nextSimId: 1,
+    objects,
+    objectState: createObjectState(objects),
+    advertisements: allAdvertisements(objects),
+    onEvent,
+    stats: { events: 0, interactionsCompleted: 0, idleSlices: 0 },
+    emit(event) {
+      this.stats.events += 1;
+      if (event.type === "interaction_complete") this.stats.interactionsCompleted += 1;
+      if (this.onEvent) this.onEvent(event);
+    },
   };
+  return world;
 }
 
 /**
@@ -35,12 +66,26 @@ export function createWorld({ seed = "the-long-line" } = {}) {
  * birth, genes and Ledgers exist. It is here now only so the clock has
  * something to act on.
  */
-export function addSim(world, { name = "Unnamed", ageYears = 25, needs = {} } = {}) {
+export function addSim(world, { name = "Unnamed", ageYears = 25, needs = {}, pos } = {}) {
   const sim = {
     id: world.nextSimId,
     name,
     ageTicks: ageYears * TICKS_PER_YEAR,
     needs: createNeeds(needs),
+    pos: pos ? { ...pos } : { x: 0, y: 0 },
+
+    // Autonomy state.
+    activity: null,
+    queue: [],
+    pose: "idle",
+    poseClip: resolvePose("idle"),
+
+    // Seams. Step 4 fills markBias from the Ledger, step 5 fills traitBias
+    // from temperament genes. Both are read in scoring.traitMultiplier.
+    traitBias: null,
+    markBias: null,
+    skills: null,
+    inventory: null,
   };
   world.nextSimId += 1;
   world.sims.push(sim);
@@ -77,20 +122,52 @@ export function tickWorld(world, dt) {
     throw new RangeError(`tickWorld: dt must be a positive finite number, got ${dt}`);
   }
 
-  world.tick += dt;
+  let remaining = dt;
+  let guard = 0;
 
-  for (const sim of world.sims) {
-    sim.ageTicks += dt;
-    decayNeeds(sim.needs, dt, needRateMultipliers(sim));
+  while (remaining > EPS) {
+    // Anyone idle picks something. Done before measuring the next boundary,
+    // because starting an activity creates one.
+    for (const sim of world.sims) {
+      if (!sim.activity) beginActivity(world, sim);
+    }
+
+    // Advance to whichever comes first: the next event, or the end of dt.
+    let slice = remaining;
+    for (const sim of world.sims) {
+      const next = nextBoundary(sim);
+      if (next < slice) slice = next;
+    }
+    if (slice <= EPS) slice = Math.min(remaining, EPS);
+    if (slice === remaining) world.stats.idleSlices += 1;
+
+    world.tick += slice;
+    for (const sim of world.sims) {
+      sim.ageTicks += slice;
+      decayNeeds(sim.needs, slice, needRateMultipliers(sim));
+      advanceActivity(sim, slice);
+    }
+
+    for (const sim of world.sims) {
+      resolveBoundaries(world, sim);
+    }
+
+    // Seams, in the order they will be added:
+    //   step 4  marks: severity is analytic in years elapsed, never stepped
+    //   step 5  lifecycle: illness seasons, debt warnings, birth, death
+    //   step 6  chronicle: notable event detection and the Passage halt
+    // Each must resolve on a boundary or integrate over the slice. If a system
+    // can only work at dt = 1, it belongs in the renderer, not here.
+
+    remaining -= slice;
+
+    guard += 1;
+    if (guard > MAX_BOUNDARIES_PER_CALL) {
+      throw new Error(
+        `tickWorld: ${guard} boundaries in one call of dt=${dt}. Something has a zero duration or never releases its mutex.`
+      );
+    }
   }
-
-  // Seams, in the order they will be added:
-  //   step 3  autonomy: score advertisements, run queued interactions
-  //   step 4  marks: severity is analytic in years elapsed, never stepped
-  //   step 5  lifecycle: illness seasons, debt warnings, birth, death
-  //   step 6  chronicle: drain emitted events
-  // Each must be dt-agnostic. If a system can only work at dt = 1, it belongs
-  // in the renderer, not here.
 
   return world;
 }

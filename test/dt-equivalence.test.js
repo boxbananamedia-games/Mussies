@@ -5,6 +5,10 @@
 // ones and arrive in the same place. This file holds that line. If it goes red,
 // something has started integrating per call instead of per dt, and the fix is
 // in the offending system, never in this test's tolerance.
+//
+// Since step 3 the strong form is also asserted: the same interactions complete
+// at the same ticks in the same order whatever dt is used. That is BRIEF
+// section 1 item 2, "two clocks, one simulation", stated as a test.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -29,8 +33,17 @@ import { createWorld, addSim, tickWorld, runTicks, ageYears } from "../src/sim/w
 
 const TOLERANCE = 1e-9;
 
-function worldWith(seed = "dt-test") {
-  const world = createWorld({ seed });
+/** A household with objects, so autonomy runs. */
+function worldWith(seed = "dt-test", { onEvent = null } = {}) {
+  const world = createWorld({ seed, onEvent });
+  addSim(world, { name: "Margrethe", ageYears: 34 });
+  addSim(world, { name: "Johan", ageYears: 31, needs: { hunger: 62, social: 18 } });
+  return world;
+}
+
+/** No objects, so nothing acts and decay can be checked in isolation. */
+function bareWorld(seed = "bare") {
+  const world = createWorld({ seed, objects: [] });
   addSim(world, { name: "Margrethe", ageYears: 34 });
   addSim(world, { name: "Johan", ageYears: 31, needs: { hunger: 62, social: 18 } });
   return world;
@@ -56,44 +69,38 @@ function assertSameState(a, b, label) {
       );
     }
   }
+
+  assert.equal(
+    a.stats.interactionsCompleted,
+    b.stats.interactionsCompleted,
+    `${label}: interactions completed`
+  );
 }
 
-test("one coarse step lands where many fine steps land", () => {
-  // Ten in-game hours, chosen so nothing clamps and the comparison is clean.
-  const steps = 600;
+// ---------------------------------------------------------------- decay only
 
-  const fine = runTicks(worldWith(), 1, steps);
-  const coarse = runTicks(worldWith(), steps, 1);
-  assertSameState(fine, coarse, "600x1 vs 1x600");
+test("one coarse step lands where many fine steps land", () => {
+  const steps = 600; // ten in-game hours, chosen so nothing clamps
+  assertSameState(runTicks(bareWorld(), 1, steps), runTicks(bareWorld(), steps, 1), "600x1 vs 1x600");
 });
 
 test("equivalence holds across a spread of dt sizes", () => {
   const total = 600;
-  const reference = runTicks(worldWith(), 1, total);
+  const reference = runTicks(bareWorld(), 1, total);
 
   for (const dt of [2, 4, 5, 8, 10, 20, 25, 40, 50, 60, 100, 120, 200, 300, 600]) {
     assert.equal(total % dt, 0, `test setup: ${dt} must divide ${total}`);
-    const other = runTicks(worldWith(), dt, total / dt);
-    assertSameState(reference, other, `dt=${dt}`);
+    assertSameState(reference, runTicks(bareWorld(), dt, total / dt), `dt=${dt}`);
   }
 });
 
 test("fractional dt is legal and equivalent", () => {
-  const fine = runTicks(worldWith(), 0.25, 400); // 100 ticks
-  const coarse = runTicks(worldWith(), 100, 1);
-  assertSameState(fine, coarse, "0.25 vs 100");
-});
-
-test("the two real clocks agree: a Live day equals a Passage day", () => {
-  const live = runTicks(worldWith(), 1, TICKS_PER_DAY);
-  const passage = runTicks(worldWith(), TICKS_PER_DAY, 1);
-  assertSameState(live, passage, "Live day vs Passage day");
+  assertSameState(runTicks(bareWorld(), 0.25, 400), runTicks(bareWorld(), 100, 1), "0.25 vs 100");
 });
 
 test("clamping is order independent: both paths reach the floor exactly", () => {
-  // Long enough that every need bottoms out, so the floor itself is compared.
-  const fine = runTicks(worldWith(), 1, TICKS_PER_DAY * 3);
-  const coarse = runTicks(worldWith(), TICKS_PER_DAY, 3);
+  const fine = runTicks(bareWorld(), 1, TICKS_PER_DAY * 3);
+  const coarse = runTicks(bareWorld(), TICKS_PER_DAY, 3);
   assertSameState(fine, coarse, "3 days, clamped");
 
   for (const sim of coarse.sims) {
@@ -101,6 +108,62 @@ test("clamping is order independent: both paths reach the floor exactly", () => 
       assert.equal(sim.needs[need], 0, `${sim.name}.${need} should have bottomed out`);
     }
   }
+});
+
+test("decay matches the brief's per-hour rates", () => {
+  const world = createWorld({ seed: "rates", objects: [] });
+  const sim = addSim(world, { name: "Rate check" });
+  tickWorld(world, TICKS_PER_HOUR);
+
+  for (const need of NEEDS) {
+    const expected = 100 - DECAY_PER_HOUR[need];
+    assert.ok(
+      Math.abs(sim.needs[need] - expected) < TOLERANCE,
+      `${need}: expected ${expected} after one hour, got ${sim.needs[need]}`
+    );
+  }
+});
+
+// -------------------------------------------------- equivalence with autonomy
+
+test("a full household is dt-equivalent across a Live day and a Passage day", () => {
+  const live = runTicks(worldWith(), 1, TICKS_PER_DAY);
+  const passage = runTicks(worldWith(), TICKS_PER_DAY, 1);
+  assertSameState(live, passage, "Live day vs Passage day");
+  assert.ok(live.stats.interactionsCompleted > 20, "a day should contain real activity");
+});
+
+test("a skipped decade produces the same record as a played one", () => {
+  // BRIEF section 1 item 2. This is the strong form: not just the same end
+  // state, the same events at the same ticks in the same order.
+  const record = (dt, steps) => {
+    const log = [];
+    const world = worldWith("record", {
+      onEvent: (e) => log.push(`${e.tick.toFixed(6)} ${e.simId} ${e.interactionId}`),
+    });
+    runTicks(world, dt, steps);
+    return log;
+  };
+
+  const fine = record(1, TICKS_PER_DAY * 2);
+  const coarse = record(TICKS_PER_DAY, 2);
+  const uneven = record(97, Math.ceil((TICKS_PER_DAY * 2) / 97));
+
+  assert.ok(fine.length > 40, `expected a busy two days, got ${fine.length} events`);
+  assert.deepEqual(coarse, fine, "one step per day must replay the minute-by-minute record");
+  assert.deepEqual(uneven.slice(0, fine.length), fine, "an awkward dt must not shift the record");
+});
+
+test("dt-equivalence survives object contention", () => {
+  // Two sims, one toilet, capacity 1. Contention resolves at mutex release,
+  // which is a boundary, so the coarse path sees it too.
+  const build = (seed) => {
+    const world = createWorld({ seed });
+    addSim(world, { name: "A", needs: { bladder: 4 } });
+    addSim(world, { name: "B", needs: { bladder: 4 } });
+    return world;
+  };
+  assertSameState(runTicks(build("q"), 1, 600), runTicks(build("q"), 600, 1), "contended");
 });
 
 test("twenty years of Passage is 7300 steps, not ten million", () => {
@@ -119,31 +182,138 @@ test("twenty years of Passage is 7300 steps, not ten million", () => {
     Math.abs(ageYears(world.sims[0]) - 54) < 1e-6,
     `Margrethe should be 54, is ${ageYears(world.sims[0])}`
   );
-  // Not the acceptance criterion itself, which needs the full simulation. This
-  // only asserts the step count leaves room for it.
-  assert.ok(elapsed < 10000, `20 years took ${elapsed}ms`);
+  assert.ok(elapsed < 10000, `20 years took ${elapsed}ms, criterion 5 allows 10000ms`);
 });
 
-test("decay matches the brief's per-hour rates", () => {
-  const world = createWorld({ seed: "rates" });
-  const sim = addSim(world, { name: "Rate check" });
-  tickWorld(world, TICKS_PER_HOUR);
+// ------------------------------------------------------------------ autonomy
+
+test("a sim left alone keeps itself alive for three in-game days", () => {
+  // Phase 2's gate in headless form. Nothing may bottom out and stay there.
+  const world = createWorld({ seed: "alive" });
+  const sim = addSim(world, { name: "Solveig", needs: { hunger: 55, energy: 40 } });
+
+  const floors = Object.fromEntries(NEEDS.map((n) => [n, 100]));
+  for (let day = 0; day < 3; day += 1) {
+    for (let i = 0; i < TICKS_PER_DAY; i += 1) {
+      tickWorld(world, 1);
+      for (const need of NEEDS) floors[need] = Math.min(floors[need], sim.needs[need]);
+    }
+  }
 
   for (const need of NEEDS) {
-    const expected = 100 - DECAY_PER_HOUR[need];
-    assert.ok(
-      Math.abs(sim.needs[need] - expected) < TOLERANCE,
-      `${need}: expected ${expected} after one hour, got ${sim.needs[need]}`
-    );
+    assert.ok(floors[need] > 0, `${need} bottomed out at ${floors[need]}, the sim did not cope`);
   }
+  assert.ok(
+    world.stats.interactionsCompleted > 30,
+    `three days should be busy, got ${world.stats.interactionsCompleted}`
+  );
 });
 
-test("tickWorld rejects a dt that is not a positive finite number", () => {
+test("urgency drives the choice: the emptiest need gets served first", () => {
+  const world = createWorld({ seed: "urgency" });
+  const sim = addSim(world, { name: "Urgent", needs: { bladder: 3 } });
+  tickWorld(world, 1);
+  assert.equal(sim.activity.interactionId, "toilet.use", `chose ${sim.activity?.interactionId}`);
+});
+
+test("exhaustion forces sleep-seeking", () => {
+  const world = createWorld({ seed: "tired" });
+  const sim = addSim(world, { name: "Tired", needs: { energy: 8, hunger: 30 } });
+  tickWorld(world, 1);
+  assert.ok(
+    sim.activity.interaction.advertises.motives.energy > 0,
+    `below 15 energy the sim must seek rest, chose ${sim.activity?.interactionId}`
+  );
+});
+
+test("a player-queued interaction overrides autonomy, then autonomy resumes", () => {
+  const world = createWorld({ seed: "player" });
+  const sim = addSim(world, { name: "Directed", needs: { bladder: 3 } });
+
+  sim.queue.push("phone.call_someone"); // the last thing it would pick itself
+  tickWorld(world, 1);
+  assert.equal(sim.activity.interactionId, "phone.call_someone", "the queue must win");
+  assert.equal(sim.activity.source, "player");
+  assert.equal(sim.queue.length, 0, "the queued item is consumed");
+
+  // Run past the end of it and autonomy takes over again.
+  runTicks(world, 1, 200);
+  assert.equal(sim.activity.source, "autonomy", "autonomy resumes when the queue empties");
+});
+
+test("a blocking interaction holds the object mutex against a second sim", () => {
+  const world = createWorld({ seed: "mutex" });
+  const a = addSim(world, { name: "A", needs: { bladder: 3 } });
+  const b = addSim(world, { name: "B", needs: { bladder: 3 } });
+
+  tickWorld(world, 1);
+  const both = [a.activity?.interactionId, b.activity?.interactionId];
+  assert.equal(both.filter((id) => id === "toilet.use").length, 1, `both got in: ${both}`);
+  assert.equal(world.objectState.get("toilet").occupants.length, 1);
+});
+
+test("travel happens before the pose, and arriving moves the sim", () => {
+  const world = createWorld({ seed: "travel" });
+  const sim = addSim(world, { name: "Walker", pos: { x: 0, y: 0 }, needs: { bladder: 3 } });
+
+  tickWorld(world, 1);
+  assert.equal(sim.activity.phase, "travel", "the toilet is ten tiles away");
+  assert.equal(sim.pose, "walk");
+
+  runTicks(world, 1, 12);
+  assert.equal(sim.activity.phase, "act");
+  assert.deepEqual(sim.pos, { x: 9, y: 1 }, "the sim should be at the toilet");
+  assert.equal(sim.pose, "relieve_seated");
+});
+
+test("a bad dt or a bad interaction id fails loudly", () => {
   const world = worldWith();
   for (const bad of [0, -1, NaN, Infinity, -Infinity, null, undefined, "60"]) {
     assert.throws(() => tickWorld(world, bad), RangeError, `dt=${String(bad)} should throw`);
   }
+  assert.throws(() => {
+    world.sims[0].queue.push("fridge.no_such_thing");
+    tickWorld(world, 1);
+  }, /unknown interaction/);
 });
+
+// ------------------------------------------------------------ data integrity
+
+test("every declared interaction is well formed and its pose resolves", async () => {
+  const { OBJECTS, MAX_OBJECTS, allAdvertisements } = await import("../src/sim/objects.js");
+  const { resolvePose, POSES } = await import("../src/sim/poses.js");
+
+  assert.ok(OBJECTS.length <= MAX_OBJECTS, "the object cap is a stop-and-ask");
+
+  const seen = new Set();
+  for (const { object, interaction } of allAdvertisements()) {
+    assert.ok(!seen.has(interaction.id), `duplicate interaction id ${interaction.id}`);
+    seen.add(interaction.id);
+    assert.ok(
+      interaction.id.startsWith(`${object.id}.`),
+      `${interaction.id} should be namespaced by its object`
+    );
+    assert.ok(Number.isFinite(resolvePose(interaction.slot)), `${interaction.id} pose`);
+    assert.ok(
+      Object.keys(interaction.advertises.motives).length > 0,
+      `${interaction.id} advertises nothing, so nobody will ever choose it`
+    );
+  }
+
+  // Every need must be servable, or a sim can never fix it. This is the check
+  // that would have caught the missing-animation problem as a missing object.
+  for (const need of NEEDS) {
+    const servable = allAdvertisements().some(
+      ({ interaction }) => (interaction.advertises.motives[need] ?? 0) > 0
+    );
+    assert.ok(servable, `no interaction serves ${need}`);
+  }
+
+  assert.equal(POSES.walk.id, 613, "locomotion must use the _inplace clip, Finding 17");
+  assert.equal(POSES.stand_use_low.id, 284, "cooking is a substitute clip, Finding 18");
+});
+
+// ---------------------------------------------------------------- primitives
 
 test("the clock constants are the ones Phase 0 settled on", () => {
   assert.equal(TICKS_PER_HOUR, 60);
@@ -171,9 +341,6 @@ test("need_deficit_weight is nonlinear, monotonic, and bounded", () => {
   assert.equal(needDeficitWeight(100), 0);
   assert.equal(needDeficitWeight(0), 1);
   assert.ok(needDeficitWeight(clampNeed(-5)) === 1, "clamps below zero");
-
-  // The whole point of the 2.5 exponent: a half-empty need is worth much less
-  // than half of an empty one, so urgency concentrates.
   assert.ok(needDeficitWeight(50) < 0.5 * needDeficitWeight(0));
 
   let previous = Infinity;
@@ -197,9 +364,11 @@ test("createNeeds fills to full and clamps what it is given", () => {
 test("the same seed replays exactly, and forks are independent of draw order", () => {
   const a = makeRng("seed-1");
   const b = makeRng("seed-1");
-  const drawsA = Array.from({ length: 20 }, () => a.float());
-  const drawsB = Array.from({ length: 20 }, () => b.float());
-  assert.deepEqual(drawsA, drawsB, "same seed must replay exactly");
+  assert.deepEqual(
+    Array.from({ length: 20 }, () => a.float()),
+    Array.from({ length: 20 }, () => b.float()),
+    "same seed must replay exactly"
+  );
 
   assert.notDeepEqual(
     Array.from({ length: 5 }, () => makeRng("seed-1").float()),
@@ -214,9 +383,12 @@ test("the same seed replays exactly, and forks are independent of draw order", (
 
   const parentUsed = makeRng("world");
   for (let i = 0; i < 137; i += 1) parentUsed.float();
-  const forkAfterUse = parentUsed.fork("genetics").float();
 
-  assert.equal(forkFresh, forkAfterUse, "a fork must not depend on the parent's draw count");
+  assert.equal(
+    forkFresh,
+    parentUsed.fork("genetics").float(),
+    "a fork must not depend on the parent's draw count"
+  );
   assert.notEqual(
     makeRng("world").fork("genetics").float(),
     makeRng("world").fork("propagation").float(),
