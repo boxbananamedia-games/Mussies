@@ -12,6 +12,8 @@ import { applyMotiveDeltas } from "./needs.js";
 import { allAdvertisements, findInteraction } from "./objects.js";
 import { chooseAdvertisement, travelTicks } from "./scoring.js";
 import { resolvePose } from "./poses.js";
+import { tryDefuse } from "./threats.js";
+import { appendMark } from "./marks.js";
 
 // Floating point slack. dt can be fractional, so boundaries are compared with
 // tolerance rather than equality.
@@ -128,6 +130,7 @@ export function resolveBoundaries(world, sim) {
     }
 
     applyMotiveDeltas(sim.needs, activity.interaction.advertises.motives);
+    if (activity.interaction.cost > 0) world.money -= activity.interaction.cost;
     release(world, sim, activity.object, activity.interaction);
     sim.activity = null;
     sim.pose = "idle";
@@ -145,8 +148,14 @@ export function resolveBoundaries(world, sim) {
       source: activity.source,
     });
 
-    // Step 4 seam: activity.interaction.advertises.marks is emitted here, and
-    // the causal chain is written into the chronicle from the same place.
+    // The "actionable during": if this was a running threat's defuse, it
+    // closes here rather than at some later check.
+    tryDefuse(world, sim, activity.interactionId);
+
+    // Interactions may also carry Marks directly. Most carry none.
+    for (const markSpec of activity.interaction.advertises.marks) {
+      appendMark(world, sim, markSpec);
+    }
   }
 
   return completed;

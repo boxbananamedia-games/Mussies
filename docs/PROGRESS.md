@@ -2,8 +2,10 @@
 
 ## Current phase
 Phase 1 - Headless simulation. Status: building. Plan approved 2026-08-20.
-Order-of-work steps 1 (bootstrap), 2 (first runnable checkpoint) and 3 (the
-advertisement system) are DONE. Next up is step 4, Marks and the Ledger.
+Order-of-work steps 1 (bootstrap), 2 (first runnable checkpoint), 3 (the
+advertisement system) and 4 (Marks, the Ledger, the foreseeability seasons)
+are DONE. Next up is step 5, genetics and propagation, which pauses to bring
+the eight missing propagation rules for approval before they ship.
 
 Phase 0 is closed enough to proceed. Its two open user decisions (hosting per
 Finding 15, and dropping React 19 + TanStack Start) are deliberately NOT
@@ -34,6 +36,13 @@ reconciliation report is amended with Findings 12 through 18.
   keeps every need off the floor across 42 interactions. Equivalence is now
   proven in its strong form: identical events at identical ticks in identical
   order across dt=1, dt=1440 and dt=97, including under object contention.
+- Phase 1 step 4, Marks and the foreseeability seasons. marks.js and threats.js
+  added; interactions gained cost and locked fields; the world loop now carries
+  threat stages as boundaries. 45 tests pass. The brief's absolute rule ("no
+  Mark without a prior tick where the player could see it coming") is asserted
+  structurally against a full century, not just commented. Two defects were
+  found by measuring rather than by reading, both fixed and both now covered by
+  regression tests: see "Two step 4 defects" below.
 - Phase 0 (partial): all four folder files read in full, including Skill.md.md.
   Reconciliation written and approved 2026-08-20 (11 findings), then amended
   the same day with Findings 12-18 after the research calls ran.
@@ -166,6 +175,40 @@ Measured over three in-game days, one sim, seed "alive":
 The brief's formula wins and is what ships. The open question it leaves is
 whether ~4 showers a day is acceptable; that is a tuning call for the Phase 1
 gate, not a code defect.
+
+### Two step 4 defects, found by measuring a century
+Both were invisible in the unit tests and only showed up in a 100 year trace.
+Both now have regression tests.
+1. The defuse pull was a MULTIPLIER. Seeing a doctor costs energy and pays
+   little comfort, so its motive score is negative, and multiplying a negative
+   by 8 pushed it further down the ranking. Result over 100 years: seven
+   untreated illnesses, zero doctor visits, money untouched. The symptom season
+   was a decorative countdown, exactly what the brief warns against. Fixed by
+   making the defuse pull ADDITIVE (DEFUSE_URGENCY 45, scaled by stage), since
+   wanting to fix a crisis is not a motive appetite and does not belong in the
+   motive sum.
+2. Mark effects were SUMMED over the whole Ledger. The Ledger is append-only by
+   design, so a sim surviving eight untreated illnesses accumulated eight
+   chronic_illness Marks whose motive_decay compounded to an Energy decay
+   multiplier of 3.45. Fixed by folding effects once per Mark TYPE at the
+   strongest current severity of that type. The Ledger still records all eight.
+
+### Observations for the Phase 1 gate, not defects
+- grief_unresolved at decay_rate 0.004 from severity 0.85 needs 162 years to
+  reach its residue floor, longer than any life in the game. Within one
+  lifetime grief does not measurably decay. Consistent with "nothing heals to
+  zero", but it means decay_rate is close to inert for that Mark type.
+- There is no income anywhere yet, because careers are deferred and property
+  arrives in Phase 5. Money only ever falls. So debt, once opened, is currently
+  a one way road, and a household's whole medical budget is its opening 12480.
+  Measured: a household with 12480 defuses every illness across a century and
+  never fails one; a household with 900 defuses the first and loses every one
+  after that. That contrast is the brief's distinction between random
+  punishment and foreseeable catastrophe working as intended, but the rich case
+  never facing consequences is worth a look at the gate.
+- The feud threat is defined with three named stages and a defuse, but nothing
+  opens it. A feud needs a second family, which arrives in Phase 5. Wiring it
+  to a fake antagonist would be worse than leaving it honest.
 
 ## Next session should start by
 Reading this file, then docs/BRIEF.md sections 2.2 and 2.3, then continuing

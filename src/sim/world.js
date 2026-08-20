@@ -26,6 +26,17 @@ import {
   advanceActivity,
   resolveBoundaries,
 } from "./autonomy.js";
+import { recomputeMarkEffects } from "./marks.js";
+import {
+  THREATS,
+  scheduleHazard,
+  openThreat,
+  nextThreatBoundary,
+  advanceThreats,
+  resolveThreats,
+  wantedDefuses,
+  defuseUrgency,
+} from "./threats.js";
 
 // A single dt must not resolve more boundaries than this. It is a runaway
 // guard, not a design limit: a zero-duration interaction or a mutex that never
@@ -40,7 +51,12 @@ const MAX_BOUNDARIES_PER_CALL = 1_000_000;
  *   null, events are counted but not retained, which is what keeps a 100 year
  *   run from growing without bound.
  */
-export function createWorld({ seed = "the-long-line", objects = OBJECTS, onEvent = null } = {}) {
+export function createWorld({
+  seed = "the-long-line",
+  objects = OBJECTS,
+  onEvent = null,
+  money = 12480, // the HUD's opening figure, BRIEF section 8
+} = {}) {
   const world = {
     seed: String(seed),
     rng: makeRng(seed),
@@ -50,11 +66,39 @@ export function createWorld({ seed = "the-long-line", objects = OBJECTS, onEvent
     objects,
     objectState: createObjectState(objects),
     advertisements: allAdvertisements(objects),
+    money,
+    markCounter: 0,
     onEvent,
-    stats: { events: 0, interactionsCompleted: 0, idleSlices: 0 },
+    stats: {
+      events: 0,
+      interactionsCompleted: 0,
+      idleSlices: 0,
+      marksApplied: 0,
+      threatsOpened: 0,
+      threatsDefused: 0,
+      threatsFailed: 0,
+    },
     emit(event) {
       this.stats.events += 1;
-      if (event.type === "interaction_complete") this.stats.interactionsCompleted += 1;
+      switch (event.type) {
+        case "interaction_complete":
+          this.stats.interactionsCompleted += 1;
+          break;
+        case "mark_applied":
+          this.stats.marksApplied += 1;
+          break;
+        case "threat_warning":
+          if (event.stageIndex === 0) this.stats.threatsOpened += 1;
+          break;
+        case "threat_defused":
+          this.stats.threatsDefused += 1;
+          break;
+        case "threat_failed":
+          this.stats.threatsFailed += 1;
+          break;
+        default:
+          break;
+      }
       if (this.onEvent) this.onEvent(event);
     },
   };
@@ -74,21 +118,41 @@ export function addSim(world, { name = "Unnamed", ageYears = 25, needs = {}, pos
     needs: createNeeds(needs),
     pos: pos ? { ...pos } : { x: 0, y: 0 },
 
+    // Each sim draws from its own named substream, so one sim's luck never
+    // depends on how many numbers another sim happened to draw first.
+    rng: world.rng.fork(`sim/${world.nextSimId}`),
+
     // Autonomy state.
     activity: null,
     queue: [],
     pose: "idle",
     poseClip: resolvePose("idle"),
 
-    // Seams. Step 4 fills markBias from the Ledger, step 5 fills traitBias
-    // from temperament genes. Both are read in scoring.traitMultiplier.
-    traitBias: null,
+    // Marks. The Ledger is append-only; the three derived fields below are
+    // recomputed from it and are what the simulation actually reads.
+    ledger: [],
+    needMultipliers: null,
     markBias: null,
+    unlocks: null,
+
+    // Threats in progress, and the scheduled tick of each hazard's next onset.
+    threats: [],
+    hazards: {},
+    defuseWanted: null,
+    defuseUrgency: null,
+
+    // Seam. Step 5 fills traitBias from temperament genes.
+    traitBias: null,
     skills: null,
     inventory: null,
   };
   world.nextSimId += 1;
   world.sims.push(sim);
+
+  for (const typeId of Object.keys(THREATS)) {
+    scheduleHazard(world, sim, typeId);
+  }
+
   return sim;
 }
 
@@ -97,14 +161,17 @@ export function ageYears(sim) {
 }
 
 /**
- * Per-need rate multipliers for one sim, 1 being normal.
+ * Refresh the values derived from a sim's Ledger and running threats.
  *
- * Seam for step 4. Marks act on need decay through here, so nothing downstream
- * needs a special case: an emotionally_distant Mark returns { social: 0.6 }.
- * Returns null while no Marks exist.
+ * Mark severity decays continuously, so the bias it exerts moves continuously
+ * too and is recomputed per slice rather than cached. It is all analytic in the
+ * tick, so this is cheap and cannot drift between the two clocks.
  */
-function needRateMultipliers(_sim) {
-  return null;
+function refreshDerived(world, sim) {
+  if (sim.ledger.length > 0) recomputeMarkEffects(sim, world.tick);
+  const hasThreats = sim.threats.length > 0;
+  sim.defuseWanted = hasThreats ? wantedDefuses(sim) : null;
+  sim.defuseUrgency = hasThreats ? defuseUrgency(sim) : null;
 }
 
 /**
@@ -126,6 +193,11 @@ export function tickWorld(world, dt) {
   let guard = 0;
 
   while (remaining > EPS) {
+    // Derived values first, so a sim choosing this slice sees the right biases.
+    for (const sim of world.sims) {
+      refreshDerived(world, sim);
+    }
+
     // Anyone idle picks something. Done before measuring the next boundary,
     // because starting an activity creates one.
     for (const sim of world.sims) {
@@ -133,9 +205,11 @@ export function tickWorld(world, dt) {
     }
 
     // Advance to whichever comes first: the next event, or the end of dt.
+    // Threat stages and hazard onsets are boundaries too, which is what keeps
+    // the warnings landing on the right ticks under a coarse Passage step.
     let slice = remaining;
     for (const sim of world.sims) {
-      const next = nextBoundary(sim);
+      const next = Math.min(nextBoundary(sim), nextThreatBoundary(sim, world.tick));
       if (next < slice) slice = next;
     }
     if (slice <= EPS) slice = Math.min(remaining, EPS);
@@ -144,17 +218,26 @@ export function tickWorld(world, dt) {
     world.tick += slice;
     for (const sim of world.sims) {
       sim.ageTicks += slice;
-      decayNeeds(sim.needs, slice, needRateMultipliers(sim));
+      decayNeeds(sim.needs, slice, sim.needMultipliers);
       advanceActivity(sim, slice);
+      advanceThreats(sim, slice);
     }
 
     for (const sim of world.sims) {
       resolveBoundaries(world, sim);
+      resolveThreats(world, sim);
+    }
+
+    // Debt opens on a condition rather than a hazard roll. Money only moves
+    // when an interaction completes, which is a boundary, so checking here is
+    // dt-agnostic. It marks everyone under the roof: a foreclosure is not one
+    // person's event, and BRIEF section 1 item 4 is about inherited damage.
+    if (world.money < 0) {
+      for (const sim of world.sims) openThreat(world, sim, "debt", { source: "the house was taken" });
     }
 
     // Seams, in the order they will be added:
-    //   step 4  marks: severity is analytic in years elapsed, never stepped
-    //   step 5  lifecycle: illness seasons, debt warnings, birth, death
+    //   step 5  lifecycle: birth, ageing into stages, death, propagation
     //   step 6  chronicle: notable event detection and the Passage halt
     // Each must resolve on a boundary or integrate over the slice. If a system
     // can only work at dt = 1, it belongs in the renderer, not here.

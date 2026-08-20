@@ -26,6 +26,15 @@ export function defineInteraction(decl) {
     blocks = true,
     capacity = 1,
     tags = [],
+    // Two fields the brief's own section 2.3 implies but its example omits.
+    // Added under the rule the brief sets: when a situation seems to need
+    // special-case logic, the schema is missing a field.
+    //   cost   money required and spent. "a doctor interaction available,
+    //          costs money". An unaffordable defuse is the difference between
+    //          random punishment and tragedy.
+    //   locked hidden until a Mark unlocks it, per the Mark effects `unlocks`.
+    cost = 0,
+    locked = false,
   } = decl;
 
   if (!id || typeof id !== "string") throw new Error("interaction: id must be a string");
@@ -59,6 +68,8 @@ export function defineInteraction(decl) {
     }),
     blocks,
     capacity,
+    cost,
+    locked,
     // Not in the brief's example, added under the rule the brief itself sets:
     // traits and Marks need something to bias against that is not an object id.
     tags: Object.freeze([...tags]),

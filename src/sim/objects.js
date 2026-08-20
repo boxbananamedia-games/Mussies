@@ -172,9 +172,91 @@ export const OBJECTS = [
         slot: "phone",
         duration_ticks: 20,
         advertises: { motives: { social: +40 } },
-        // The Mark seam: an emotionally_distant Mark biases against this in
-        // step 4, via tags, not via the object id.
+        // The Mark seam: an emotionally_distant Mark biases against this via
+        // tags, not via the object id.
         tags: ["social", "social_positive"],
+      },
+      {
+        // The feud defuse. Nothing opens a feud until Phase 5, when a second
+        // family exists, so this is currently unreachable by design.
+        id: "phone.make_amends",
+        label: "Make amends",
+        slot: "phone",
+        duration_ticks: 35,
+        advertises: { motives: { social: +20, comfort: +10 } },
+        tags: ["social", "social_positive", "defuse"],
+      },
+    ],
+  }),
+
+  defineObject({
+    id: "clinic",
+    label: "Clinic",
+    room: "town",
+    pos: { x: 24, y: 14 },
+    interactions: [
+      {
+        // "Illness runs a symptom season (visible moodlet, a doctor
+        // interaction available, costs money)." BRIEF section 2.3.
+        id: "clinic.see_doctor",
+        label: "See a doctor",
+        slot: "desk_work",
+        duration_ticks: 90,
+        advertises: { motives: { comfort: +12, energy: -8 } },
+        cost: 800,
+        tags: ["health", "defuse", "errand"],
+      },
+    ],
+  }),
+
+  defineObject({
+    id: "desk",
+    label: "Desk",
+    room: "living_room",
+    pos: { x: 3, y: 5 },
+    interactions: [
+      {
+        id: "desk.paperwork",
+        label: "Do the paperwork",
+        slot: "desk_work",
+        duration_ticks: 60,
+        advertises: { motives: { comfort: -6, energy: -10, social: -4 } },
+        tags: ["chore", "errand"],
+      },
+      {
+        // The debt defuse. Note it needs money the sim in debt does not have,
+        // which is deliberate: BRIEF section 2.3 distinguishes random
+        // punishment from "foreseeable catastrophe you could not afford to
+        // prevent". There is no income until property and jobs arrive in Phase
+        // 5, so at present debt is a one way road once it opens. The three
+        // warnings still fire, which is what this step exists to prove.
+        id: "desk.settle_debts",
+        label: "Settle what you owe",
+        slot: "desk_work",
+        duration_ticks: 45,
+        advertises: { motives: { comfort: +25 } },
+        cost: 500,
+        tags: ["chore", "defuse", "errand"],
+      },
+    ],
+  }),
+
+  defineObject({
+    id: "drinks_cabinet",
+    label: "Drinks cabinet",
+    room: "living_room",
+    pos: { x: 5, y: 7 },
+    interactions: [
+      {
+        // BRIEF section 2.3 names this literally, as the unlock a
+        // grief_unresolved Mark grants. Locked until a Mark opens it.
+        id: "drinks_cabinet.drink_alone",
+        label: "Drink alone",
+        slot: "drink_standing",
+        duration_ticks: 40,
+        advertises: { motives: { comfort: +30, social: -10, hygiene: -4 } },
+        locked: true,
+        tags: ["vice", "solitary"],
       },
     ],
   }),

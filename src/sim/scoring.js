@@ -52,6 +52,29 @@ export function traitMultiplier(sim, interaction) {
   return Math.max(0.05, 1 + bias);
 }
 
+/** Base pull of a threat's defuse while the threat is running. Tuning value. */
+export const DEFUSE_URGENCY = 45;
+
+/**
+ * The "actionable during" half of BRIEF section 2.3, as an ADDITIVE term.
+ *
+ * It has to be additive. Making it a multiplier was tried and is wrong: seeing
+ * a doctor costs energy and pays little comfort, so its motive score is
+ * negative, and multiplying a negative number by 8 pushes it further down the
+ * ranking rather than up. Measured over 100 years, no sim ever went to the
+ * clinic and every illness ran its full course: seven untreated illnesses,
+ * zero doctor visits. A symptom season the sim cannot be motivated to act on is
+ * exactly the decorative countdown the brief warns against.
+ *
+ * Wanting to fix a crisis is not a motive appetite, so it does not belong
+ * inside the motive sum at all. Later stages pull harder, because a final
+ * notice should outrank a first one.
+ */
+export function defuseBonus(sim, interaction) {
+  if (!sim.defuseWanted?.has(interaction.id)) return 0;
+  return DEFUSE_URGENCY * (sim.defuseUrgency?.get(interaction.id) ?? 1);
+}
+
 /**
  * The raw appeal of one advertisement to one sim, before availability.
  *
@@ -72,7 +95,11 @@ export function scoreAdvertisement(sim, object, interaction) {
     delta += amount * needDeficitWeight(sim.needs[need]);
   }
 
-  return (delta * traitMultiplier(sim, interaction)) / (1 + pathCost(sim, object));
+  const motive = delta * traitMultiplier(sim, interaction);
+
+  // Distance discounts both terms, so a far clinic is still worse than a near
+  // one, but a crisis is not talked out of itself by the walk.
+  return (motive + defuseBonus(sim, interaction)) / (1 + pathCost(sim, object));
 }
 
 /**
@@ -82,6 +109,13 @@ export function scoreAdvertisement(sim, object, interaction) {
  */
 export function isAvailable(world, sim, object, interaction) {
   if (!meetsRequirements(sim, interaction)) return false;
+
+  // Locked until a Mark unlocks it. BRIEF section 2.3, Mark effects `unlocks`.
+  if (interaction.locked && !sim.unlocks?.has(interaction.id)) return false;
+
+  // Cannot afford it. This is what makes an untreated illness a tragedy rather
+  // than a punishment: the doctor was there, and the money was not.
+  if (interaction.cost > 0 && world.money < interaction.cost) return false;
 
   const state = world.objectState.get(object.id);
   if (!state) return false;
