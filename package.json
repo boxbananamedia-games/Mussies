@@ -1,0 +1,11 @@
+{
+  "name": "the-long-line",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A two-player life simulator where each player tends one bloodline across generations in a shared town.",
+  "scripts": {
+    "test": "node --test",
+    "chronicle": "node test/harness-100y.js"
+  }
+}
