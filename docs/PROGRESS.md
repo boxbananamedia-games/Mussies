@@ -1,13 +1,27 @@
 # PROGRESS
 
 ## Current phase
-Phase 1 - Headless simulation. Status: building. Plan approved 2026-08-20.
+Phase 1 - Headless simulation. Status: building, BLOCKED ON A USER DECISION.
+Plan approved 2026-08-20.
 Order-of-work steps 1 (bootstrap), 2 (first runnable checkpoint), 3 (the
 advertisement system), 4 (Marks, the Ledger, the foreseeability seasons) and
 4b (money) are DONE. Step 4b was unplanned: the foreseeability seasons need
 money to mean something, and two of section 2.4's propagation rules key on
-householdPovertyYears, so it had to land before step 5. Next up is step 5, genetics and propagation, which pauses to bring
-the eight missing propagation rules for approval before they ship.
+householdPovertyYears, so it had to land before step 5.
+
+Step 5 (genetics and propagation) is HELD at its approval gate. The eight
+missing propagation rules are drafted in docs/PROPOSAL_propagation.md and
+await the user. No propagation code is written and none should be until they
+are approved: they are new causal claims, not a reading of the brief. Four
+questions are listed at the end of that file. Presented to the user
+2026-08-21; they left the machine before answering.
+
+What Phase 1 still needs after step 5: lifecycle (birth and death exist
+nowhere yet - sims carry ageTicks and that is all), then step 6, the 100 year
+chronicle harness. Note that package.json already declares
+"chronicle": "node test/harness-100y.js" and THAT FILE DOES NOT EXIST. The
+harness is the Phase 1 gate the brief calls "the single most important
+checkpoint in the build".
 
 Phase 0 is closed enough to proceed. Its two open user decisions (hosting per
 Finding 15, and dropping React 19 + TanStack Start) are deliberately NOT
@@ -135,6 +149,25 @@ DEFUSE_URGENCY 120.
    covering upkeep. Down to 2.
 
 ## Known problems
+- BRIEF section 2.4's showcase sentence is NOT PRODUCIBLE by the seven rules
+  the brief supplies. "Your grandmother's poverty made your father frugal,
+  which made you resent him, and now your son will not call" needs three
+  links; the table has one. poverty -> frugal and poverty -> resentful are
+  siblings keyed on the same condition, so nothing transmits between
+  generations at all. Proposed rules 8.1 and 8.2 close it. Do not rediscover
+  this by reading the table and assuming it chains.
+- TWO MARK TYPES ARE UNREACHABLE as shipped. `vigilant`'s only producer is the
+  brief's rule 7, keyed on parentHas("addiction", 0.4), and there is no
+  `addiction` Mark type anywhere in src/ or test/ - grep returns zero hits.
+  `estranged_from_parent` has only the feud threat, which nothing opens until
+  Phase 5, and the brief's self-perpetuating rule 5, which needs a parent who
+  already has it. Neither can fire from a clean founding generation. Proposed
+  rules 8.6 and 8.2 seed them.
+- The `addiction` hole is a SYSTEMS gap, not a propagation one. grief and
+  foreclosure both unlock drinks_cabinet.drink_alone, tagged `vice`, and
+  nothing accumulates repeated use into anything. Closing it means a fourth
+  threat with a foreseeable season, in the shape threats.js already enforces.
+  Proposed as step 5c; the brief's rule 7 stays unfired until then.
 - HARD BLOCKER, NEW 2026-08-20: the Higgsfield website and game pipeline no
   longer exists. get_website_creation_instructions,
   get_website_creation_bundle_file, list_website_categories, create_website,
@@ -271,11 +304,26 @@ Both now have regression tests.
   to a fake antagonist would be worse than leaving it honest.
 
 ## Next session should start by
-Reading this file, then docs/BRIEF.md sections 2.2 and 2.3, then continuing
-Phase 1 at order-of-work step 3: the advertisement system (interactions.js,
-objects.js, poses.js, scoring.js, autonomy.js). Run "npm test" first. If
-dt-equivalence is red, fix the system that broke it and never the tolerance.
+Reading this file, then docs/PROPOSAL_propagation.md in full, then
+docs/BRIEF.md sections 2.3, 2.4 and 2.5. Run "npm test" first: 61 tests, all
+green as of 2026-08-21, about 23 seconds. If dt-equivalence is red, fix the
+system that broke it and never the tolerance.
+
+Then ASK THE USER the four questions at the end of the proposal. Step 5 is at
+an approval gate and the eight rules are design authoring - new Marks and new
+causal claims - so they do not get invented in a commit. Do not start writing
+propagation.js on assumed answers.
+
+If and only if the rules are approved, step 5 order is: the childhood-history
+record and the two audit boundaries, then lifecycle (birth and death, which
+propagation has nothing to hang on without), then genetics per section 2.5,
+then step 6, the chronicle harness at test/harness-100y.js.
+
 Do NOT re-debug the Higgsfield connector: it is healthy, the pipeline tools are
 simply withdrawn. Re-check by seeing whether
 get_website_creation_instructions resolves; if it does, the pipeline is back
 and the hosting decision gets easier.
+
+Two decisions are still parked before Phase 2 and neither blocks Phase 1:
+hosting (Finding 15) and React 19 + TanStack Start versus the settled
+no-build-step ESM.
