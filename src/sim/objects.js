@@ -190,6 +190,34 @@ export const OBJECTS = [
   }),
 
   defineObject({
+    // Income. Decided with the user 2026-08-20: a work interaction, not a
+    // career. One object, one shift, no progression tree, no titles, no
+    // promotion ladder, which keeps it inside BRIEF section 12's exclusion of
+    // "careers with progression trees" while giving money somewhere to come
+    // from. A shift costs energy and social and pays a flat wage, so working
+    // too much is its own problem and working too little is another one.
+    id: "workplace",
+    label: "Work",
+    room: "town",
+    pos: { x: 28, y: 10 },
+    interactions: [
+      {
+        id: "workplace.day_shift",
+        label: "Go to work",
+        slot: "desk_work",
+        duration_ticks: 8 * H,
+        advertises: { motives: { energy: -22, social: -8, comfort: -10, hygiene: -8 } },
+        pays: 450,
+        minAge: 18,
+        // Tagged "chore" as well as "work" so a frugal Mark makes a sim work
+        // more and a resentful one makes them work less, with no code that
+        // knows this object exists.
+        tags: ["work", "chore", "errand"],
+      },
+    ],
+  }),
+
+  defineObject({
     id: "clinic",
     label: "Clinic",
     room: "town",

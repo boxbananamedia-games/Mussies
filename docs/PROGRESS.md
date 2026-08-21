@@ -3,8 +3,10 @@
 ## Current phase
 Phase 1 - Headless simulation. Status: building. Plan approved 2026-08-20.
 Order-of-work steps 1 (bootstrap), 2 (first runnable checkpoint), 3 (the
-advertisement system) and 4 (Marks, the Ledger, the foreseeability seasons)
-are DONE. Next up is step 5, genetics and propagation, which pauses to bring
+advertisement system), 4 (Marks, the Ledger, the foreseeability seasons) and
+4b (money) are DONE. Step 4b was unplanned: the foreseeability seasons need
+money to mean something, and two of section 2.4's propagation rules key on
+householdPovertyYears, so it had to land before step 5. Next up is step 5, genetics and propagation, which pauses to bring
 the eight missing propagation rules for approval before they ship.
 
 Phase 0 is closed enough to proceed. Its two open user decisions (hosting per
@@ -43,6 +45,10 @@ reconciliation report is amended with Findings 12 through 18.
   structurally against a full century, not just commented. Two defects were
   found by measuring rather than by reading, both fixed and both now covered by
   regression tests: see "Two step 4 defects" below.
+- Phase 1 step 4b, money. economy.js added; interactions gained pays and
+  minAge; a workplace object; upkeep charged monthly on a scheduled boundary.
+  61 tests pass. The whole subsystem is an ADDITION, not a reading of the
+  brief: see "Money" below and the section of the same name in docs/BRIEF.md.
 - Phase 0 (partial): all four folder files read in full, including Skill.md.md.
   Reconciliation written and approved 2026-08-20 (11 findings), then amended
   the same day with Findings 12-18 after the research calls ran.
@@ -84,6 +90,49 @@ reconciliation report is amended with Findings 12 through 18.
   credits versus 35 per clip - 2026-08-20. Finding 13.
 - Local git repo lives in Mussies/ on branch main - no scaffold was handed to
   us, and this was in the approved Phase 1 manifest - 2026-08-20.
+- Money comes from a work INTERACTION, not from the engine - user decision -
+  2026-08-20. One object, one shift, no progression tree, so it stays inside
+  section 12's exclusion of careers. Income is something a sim chooses inside
+  the advertisement system.
+- Money is owned PER PERSON and pooled by the household - user decision -
+  2026-08-20. Spending draws from the actor, then the shared pot, then
+  relatives. Individual ownership gives inheritance and dowry something real to
+  move in Phase 5.
+
+## Money: an invention, flagged as such
+The brief requires money in six places (HUD string, illness cost, debt and
+foreclosure, householdPovertyYears, property and jobs, dowry, wealth
+thresholds) and specifies none of it. Section 12 also defers careers, removing
+the earning side while keeping the spending side. So a model had to be chosen.
+It was raised with the user and decided on 2026-08-20; the two decisions are
+under "Key decisions made". Every constant is a tuning value, calibrated by
+measurement, and all of it is documented in docs/BRIEF.md under "Money".
+
+Tuning values: opening balance 12,480 (the brief's one literal number); shift 8
+hours, pays 450, minimum age 18; upkeep 6,000 base plus 3,500 per member beyond
+the first, charged monthly; poverty line one month's upkeep; savings target
+three months'; doctor 800; settling debts 500; WAGE_URGENCY 25;
+DEFUSE_URGENCY 120.
+
+### Three findings from step 4b, do not rediscover these
+1. POVERTY CANNOT COME FROM A MARK. The wage pull is a negative feedback
+   controller: a sim works until the savings target is met, then stops. A Mark
+   that makes a sim reluctant to work only makes them work later, and the
+   controller still converges. Measured over 60 years: a healthy adult, a
+   chronically ill one, a grieving one and a resentful one gave byte identical
+   outcomes, 214 shifts a year and kr 16,030 left, every time. Poverty needs
+   DEPENDENTS, people who consume upkeep and cannot work, which is why upkeep
+   scales per member. Verified reachable: one adult with six young children
+   passes 8 household poverty years, so the section 2.4 threshold works.
+2. A MARK MUST BE ABLE TO REACH THE WORK DECISION. The pulls are additive, so
+   trait_multiplier did not apply to them, and a Mark biasing "work" changed
+   nothing: a chronically ill sim worked 3,308 shifts a decade against a
+   healthy sim's 3,309. trait_multiplier now applies to the pulls too.
+3. DEBT MUST BE EDGE TRIGGERED. Opening it on the state of being in the red
+   gave 523 warnings and 88 foreclosures in 14 years. Clearing the latch at
+   zero was not enough either, because a wage lifts the balance positive for an
+   hour: still 44. The latch now releases only on recovery to the point of
+   covering upkeep. Down to 2.
 
 ## Known problems
 - HARD BLOCKER, NEW 2026-08-20: the Higgsfield website and game pipeline no
@@ -120,6 +169,17 @@ reconciliation report is amended with Findings 12 through 18.
   actions. Three of the six needs have no matching animation. Handled by the
   pose-archetype indirection layer plus engine cross-fades, not by generation.
   Finding 18.
+- Needs can touch zero mid-interaction, and that is section 2.2 as written:
+  deltas apply on completion, so Energy falls throughout an 8 hour sleep and
+  jumps to 75 on waking. Harmless in the simulation, but it will show on the
+  HUD as an empty bar on a sleeping sim. Decision for the Phase 1 gate: accept
+  it, or apply deltas continuously over an interaction's duration, which reads
+  better and departs from the brief's wording.
+- The world loop visits every sim at every event boundary, so cost grows with
+  roughly the square of the household. A 7 sim, 40 year run took 41 seconds.
+  Fine for a 2 family demo but worth remembering at Phase 5. The test suite
+  shares one expensive fixture instead of rebuilding it, which took the suite
+  from 119 seconds to 40.
 - Claude.ai connectors only attach at session start, and a clean connect log no
   longer proves the pipeline is present. Verify the specific tool resolves.
 - Eight plugin:engineering:* MCP servers sit unauthenticated every turn (noise,

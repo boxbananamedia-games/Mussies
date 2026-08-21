@@ -28,6 +28,15 @@ import {
 } from "./autonomy.js";
 import { recomputeMarkEffects } from "./marks.js";
 import {
+  createHousehold,
+  householdMoney,
+  financialPressure,
+  accruePoverty,
+  nextRentBoundary,
+  chargeRentIfDue,
+  debtJustOpened,
+} from "./economy.js";
+import {
   THREATS,
   scheduleHazard,
   openThreat,
@@ -66,9 +75,10 @@ export function createWorld({
     objects,
     objectState: createObjectState(objects),
     advertisements: allAdvertisements(objects),
-    money,
+    household: createHousehold({ money }),
     markCounter: 0,
     onEvent,
+    householdPressure: 0,
     stats: {
       events: 0,
       interactionsCompleted: 0,
@@ -101,6 +111,17 @@ export function createWorld({
       }
       if (this.onEvent) this.onEvent(event);
     },
+
+    // The HUD's single figure, BRIEF section 8. Money is owned per person and
+    // pooled by the household, so this is a view over the pool rather than a
+    // field. Assigning to it adjusts the shared reserve, which is what a
+    // scenario or a test means by "this household has X".
+    get money() {
+      return householdMoney(this);
+    },
+    set money(value) {
+      this.household.reserve += value - householdMoney(this);
+    },
   };
   return world;
 }
@@ -110,10 +131,17 @@ export function createWorld({
  * birth, genes and Ledgers exist. It is here now only so the clock has
  * something to act on.
  */
-export function addSim(world, { name = "Unnamed", ageYears = 25, needs = {}, pos } = {}) {
+export function addSim(
+  world,
+  { name = "Unnamed", ageYears = 25, needs = {}, pos, money = 0 } = {}
+) {
   const sim = {
     id: world.nextSimId,
     name,
+    // Owned individually so inheritance and dowry in Phase 5 have something
+    // real to move. Spent through the household pool.
+    money,
+    financialPressure: 0,
     ageTicks: ageYears * TICKS_PER_YEAR,
     needs: createNeeds(needs),
     pos: pos ? { ...pos } : { x: 0, y: 0 },
@@ -169,6 +197,7 @@ export function ageYears(sim) {
  */
 function refreshDerived(world, sim) {
   if (sim.ledger.length > 0) recomputeMarkEffects(sim, world.tick);
+  sim.financialPressure = world.householdPressure;
   const hasThreats = sim.threats.length > 0;
   sim.defuseWanted = hasThreats ? wantedDefuses(sim) : null;
   sim.defuseUrgency = hasThreats ? defuseUrgency(sim) : null;
@@ -194,6 +223,7 @@ export function tickWorld(world, dt) {
 
   while (remaining > EPS) {
     // Derived values first, so a sim choosing this slice sees the right biases.
+    world.householdPressure = financialPressure(world);
     for (const sim of world.sims) {
       refreshDerived(world, sim);
     }
@@ -212,6 +242,9 @@ export function tickWorld(world, dt) {
       const next = Math.min(nextBoundary(sim), nextThreatBoundary(sim, world.tick));
       if (next < slice) slice = next;
     }
+    // Rent is a scheduled boundary too, so no dt can step over a rent day.
+    const untilRent = nextRentBoundary(world);
+    if (untilRent < slice) slice = untilRent;
     if (slice <= EPS) slice = Math.min(remaining, EPS);
     if (slice === remaining) world.stats.idleSlices += 1;
 
@@ -223,16 +256,20 @@ export function tickWorld(world, dt) {
       advanceThreats(sim, slice);
     }
 
+    accruePoverty(world, slice);
+
     for (const sim of world.sims) {
       resolveBoundaries(world, sim);
       resolveThreats(world, sim);
     }
 
+    chargeRentIfDue(world);
+
     // Debt opens on a condition rather than a hazard roll. Money only moves
     // when an interaction completes, which is a boundary, so checking here is
     // dt-agnostic. It marks everyone under the roof: a foreclosure is not one
     // person's event, and BRIEF section 1 item 4 is about inherited damage.
-    if (world.money < 0) {
+    if (debtJustOpened(world)) {
       for (const sim of world.sims) openThreat(world, sim, "debt", { source: "the house was taken" });
     }
 

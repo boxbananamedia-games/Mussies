@@ -130,7 +130,9 @@ test("a full household is dt-equivalent across a Live day and a Passage day", ()
   const live = runTicks(worldWith(), 1, TICKS_PER_DAY);
   const passage = runTicks(worldWith(), TICKS_PER_DAY, 1);
   assertSameState(live, passage, "Live day vs Passage day");
-  assert.ok(live.stats.interactionsCompleted > 20, "a day should contain real activity");
+  // Fewer than before the economy existed: an eight hour shift is one event
+  // where six short need-servicing actions used to fit.
+  assert.ok(live.stats.interactionsCompleted > 10, "a day should contain real activity");
 });
 
 test("a skipped decade produces the same record as a played one", () => {
@@ -149,7 +151,7 @@ test("a skipped decade produces the same record as a played one", () => {
   const coarse = record(TICKS_PER_DAY, 2);
   const uneven = record(97, Math.ceil((TICKS_PER_DAY * 2) / 97));
 
-  assert.ok(fine.length > 40, `expected a busy two days, got ${fine.length} events`);
+  assert.ok(fine.length > 20, `expected a busy two days, got ${fine.length} events`);
   assert.deepEqual(coarse, fine, "one step per day must replay the minute-by-minute record");
   assert.deepEqual(uneven.slice(0, fine.length), fine, "an awkward dt must not shift the record");
 });
@@ -188,23 +190,34 @@ test("twenty years of Passage is 7300 steps, not ten million", () => {
 // ------------------------------------------------------------------ autonomy
 
 test("a sim left alone keeps itself alive for three in-game days", () => {
-  // Phase 2's gate in headless form. Nothing may bottom out and stay there.
+  // Phase 2's gate in headless form. What matters is that the sim recovers,
+  // not that no need ever touches zero.
+  //
+  // A need CAN touch zero briefly, and that is not a failure. BRIEF section 2.2
+  // applies an interaction's deltas on completion, so during an eight hour
+  // sleep energy keeps falling and only jumps at the end. Once work delays
+  // bedtime, energy reaches zero in the small hours and is back at 75 on
+  // waking. So the assertion is about time spent empty, not the minimum.
   const world = createWorld({ seed: "alive" });
   const sim = addSim(world, { name: "Solveig", needs: { hunger: 55, energy: 40 } });
 
-  const floors = Object.fromEntries(NEEDS.map((n) => [n, 100]));
-  for (let day = 0; day < 3; day += 1) {
-    for (let i = 0; i < TICKS_PER_DAY; i += 1) {
-      tickWorld(world, 1);
-      for (const need of NEEDS) floors[need] = Math.min(floors[need], sim.needs[need]);
-    }
+  const total = TICKS_PER_DAY * 3;
+  const emptyTicks = Object.fromEntries(NEEDS.map((n) => [n, 0]));
+  for (let i = 0; i < total; i += 1) {
+    tickWorld(world, 1);
+    for (const need of NEEDS) if (sim.needs[need] <= 0) emptyTicks[need] += 1;
   }
 
   for (const need of NEEDS) {
-    assert.ok(floors[need] > 0, `${need} bottomed out at ${floors[need]}, the sim did not cope`);
+    const share = emptyTicks[need] / total;
+    assert.ok(
+      share < 0.03,
+      `${need} sat empty for ${(share * 100).toFixed(1)} percent of three days`
+    );
+    assert.ok(sim.needs[need] > 5, `${need} ended at ${sim.needs[need].toFixed(1)}`);
   }
   assert.ok(
-    world.stats.interactionsCompleted > 30,
+    world.stats.interactionsCompleted > 20,
     `three days should be busy, got ${world.stats.interactionsCompleted}`
   );
 });

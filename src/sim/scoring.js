@@ -11,6 +11,7 @@
 
 import { needDeficitWeight, isExhausted } from "./needs.js";
 import { meetsRequirements, advertisesNeed } from "./interactions.js";
+import { canAfford } from "./economy.js";
 
 /** Path cost per tile of straight-line distance. Tuning value. */
 export const PATH_COST_PER_TILE = 0.1;
@@ -52,8 +53,16 @@ export function traitMultiplier(sim, interaction) {
   return Math.max(0.05, 1 + bias);
 }
 
-/** Base pull of a threat's defuse while the threat is running. Tuning value. */
-export const DEFUSE_URGENCY = 45;
+/**
+ * Base pull of a threat's defuse while the threat is running. Tuning value.
+ *
+ * Deliberately above WAGE_URGENCY, so that a household which is merely short of
+ * savings goes to the doctor rather than to work. It is NOT above wage pull at
+ * full pressure, so a household actually in the red works instead of seeking
+ * treatment. That ordering is grim and it is meant to be: it is how an illness
+ * becomes a consequence of poverty rather than an unrelated die roll.
+ */
+export const DEFUSE_URGENCY = 120;
 
 /**
  * The "actionable during" half of BRIEF section 2.3, as an ADDITIVE term.
@@ -76,6 +85,37 @@ export function defuseBonus(sim, interaction) {
 }
 
 /**
+ * Base pull of paid work at full financial pressure. Tuning value.
+ *
+ * Swept over 55, 35, 25, 18 and 12. Solvency is almost completely insensitive
+ * to it: every value produced 160 shifts a year and the same balance after 30
+ * years, because the pull is a negative feedback controller and a weaker pull
+ * just means the sim goes to work slightly later. 25 is chosen for being the
+ * same size as a strong motive score rather than an order of magnitude above
+ * one, so work competes with needs instead of overruling them.
+ */
+export const WAGE_URGENCY = 25;
+
+/**
+ * The pull of paid work, additive for the same reason the defuse bonus is: a
+ * shift costs Energy, Social, Comfort and Hygiene and pays no motive at all,
+ * so its motive score is always negative and no multiplier could ever raise it.
+ *
+ * There is deliberately no seventh "money" need. BRIEF section 12 caps needs at
+ * six and RUNBOOK section 6 makes exceeding that a stop-and-ask, so financial
+ * pressure is a property of the household rather than an appetite of the sim.
+ *
+ * The pressure comes from economy.financialPressure: zero once the household
+ * holds its savings target, rising as that is missed, above 1 in the red. So a
+ * comfortable sim stops going to work and a broke one wants little else, and
+ * the cycle between those two states is where poverty comes from.
+ */
+export function wageBonus(sim, interaction) {
+  if (interaction.pays <= 0) return 0;
+  return WAGE_URGENCY * (sim.financialPressure ?? 0);
+}
+
+/**
  * The raw appeal of one advertisement to one sim, before availability.
  *
  * This is the brief's formula literally: advertised_delta, not the delta the
@@ -95,11 +135,18 @@ export function scoreAdvertisement(sim, object, interaction) {
     delta += amount * needDeficitWeight(sim.needs[need]);
   }
 
-  const motive = delta * traitMultiplier(sim, interaction);
+  // trait_multiplier applies to the pulls as well as to the motive sum, not
+  // just to the motive sum. That matters: the pulls are additive, so a Mark
+  // biasing against the "work" tag had no effect on them at all, and a
+  // chronically ill sim worked 3308 shifts a decade against a healthy sim's
+  // 3309. Illness with no economic consequence breaks the causal chain the
+  // brief's propagation table is built on, where poverty descends from
+  // hardship. Marks have to be able to reach the decision to go to work.
+  const pull = defuseBonus(sim, interaction) + wageBonus(sim, interaction);
 
-  // Distance discounts both terms, so a far clinic is still worse than a near
+  // Distance discounts everything, so a far clinic is still worse than a near
   // one, but a crisis is not talked out of itself by the walk.
-  return (motive + defuseBonus(sim, interaction)) / (1 + pathCost(sim, object));
+  return ((delta + pull) * traitMultiplier(sim, interaction)) / (1 + pathCost(sim, object));
 }
 
 /**
@@ -114,8 +161,9 @@ export function isAvailable(world, sim, object, interaction) {
   if (interaction.locked && !sim.unlocks?.has(interaction.id)) return false;
 
   // Cannot afford it. This is what makes an untreated illness a tragedy rather
-  // than a punishment: the doctor was there, and the money was not.
-  if (interaction.cost > 0 && world.money < interaction.cost) return false;
+  // than a punishment: the doctor was there, and the money was not. Checked
+  // against the whole household pool, not the sim's own pocket.
+  if (interaction.cost > 0 && !canAfford(world, interaction.cost)) return false;
 
   const state = world.objectState.get(object.id);
   if (!state) return false;

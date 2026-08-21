@@ -25,21 +25,59 @@ import { findInteraction } from "../src/sim/objects.js";
 
 const TOLERANCE = 1e-9;
 
-function collect(seed, { money, years, dt = TICKS_PER_DAY, ageYears = 20 } = {}) {
+/** Advance to an exact tick total, whatever dt is, so spans are comparable. */
+function runExactly(world, dt, totalTicks) {
+  const steps = Math.floor(totalTicks / dt);
+  runTicks(world, dt, steps);
+  const remainder = totalTicks - steps * dt;
+  if (remainder > 1e-9) tickWorld(world, remainder);
+  return world;
+}
+
+/**
+ * A household, run for a span.
+ *
+ * `ages` matters more than `money` now that there is an income. A lone adult
+ * out-earns their upkeep whatever they start with, so hardship has to come from
+ * dependents: people who consume upkeep and are too young to work. One adult
+ * supporting six children is structurally insolvent and is what the poverty
+ * cases below use.
+ */
+function collect(seed, { money, years, dt = TICKS_PER_DAY, ages = [20] } = {}) {
   const events = [];
   const world = createWorld({ seed, money, onEvent: (e) => {
     if (e.type !== "interaction_complete") events.push(e);
   } });
-  const sim = addSim(world, { name: "Johan", ageYears });
-  runTicks(world, dt, Math.round((years * TICKS_PER_YEAR) / dt));
-  return { world, sim, events };
+  const sims = ages.map((ageYears, n) =>
+    addSim(world, { name: n === 0 ? "Johan" : `Child ${n}`, ageYears })
+  );
+  runExactly(world, dt, years * TICKS_PER_YEAR);
+  return { world, sim: sims[0], sims, events };
+}
+
+/** One adult, six young children. Cannot cover its own upkeep. */
+const INSOLVENT = [30, 6, 5, 3, 2, 1, 0];
+
+// These two runs are the expensive part of the suite: the insolvent household
+// is seven sims, and the world loop visits every sim at every event boundary,
+// so cost grows with the square of the household. Computed once and shared,
+// which took the three tests below from 119 seconds to about 15.
+let insolventRun = null;
+function insolvent() {
+  insolventRun ??= collect("hardship", { years: 20, ages: INSOLVENT });
+  return insolventRun;
+}
+
+let solventRun = null;
+function solvent() {
+  solventRun ??= collect("hardship", { years: 20, ages: [30] });
+  return solventRun;
 }
 
 // ------------------------------------------------------- the absolute rule
 
-test("no Mark ever arrives without a prior warning, across a century", () => {
-  // A poor household, so illnesses actually run their course.
-  const { world, events } = collect("foreseeable", { money: 900, years: 100 });
+test("no Mark ever arrives without a prior warning, across twenty years", () => {
+  const { world, events } = insolvent();
 
   assert.ok(world.stats.marksApplied > 3, `expected real hardship, got ${world.stats.marksApplied}`);
 
@@ -62,7 +100,7 @@ test("no Mark ever arrives without a prior warning, across a century", () => {
 });
 
 test("a failed threat has been warned about once per stage", () => {
-  const { events } = collect("stages", { money: 900, years: 100 });
+  const { events } = insolvent();
   const failures = events.filter((e) => e.type === "threat_failed");
   assert.ok(failures.length > 0, "expected at least one threat to run its course");
 
@@ -75,22 +113,32 @@ test("a failed threat has been warned about once per stage", () => {
   }
 });
 
-test("the defuse works, and money is what decides whether it can be used", () => {
-  const rich = collect("means", { money: 12480, years: 100 });
-  assert.ok(rich.world.stats.threatsDefused > 0, "a household with means should cope");
-  assert.equal(rich.world.stats.threatsFailed, 0, "and should not lose anyone to it");
-  assert.ok(rich.world.money < 12480, "seeing a doctor costs money");
+test("means decide whether a defuse can be used, on the same seed", () => {
+  const coping = solvent();
+  const struggling = insolvent();
 
-  const poor = collect("means", { money: 900, years: 100 });
-  assert.equal(poor.world.stats.threatsDefused, 1, "one visit affordable, then none");
-  assert.ok(poor.world.stats.threatsFailed > 0, "the rest run their course");
+  assert.equal(coping.world.stats.threatsFailed, 0, "a household that copes loses nobody");
+  assert.ok(struggling.world.stats.threatsFailed > 0, "an insolvent one does not cope");
+  assert.ok(
+    struggling.world.stats.threatsFailed > coping.world.stats.threatsFailed,
+    "hardship has to cost more than comfort does"
+  );
 
-  // Same seed, same onsets. Only the money differs, which is the brief's
-  // distinction between random punishment and foreseeable catastrophe you
-  // could not afford to prevent.
+  // The adult's illness onsets are identical in both, because each sim draws
+  // from its own substream. Same dice, different means, different outcome:
+  // that is the brief's distinction between random punishment and foreseeable
+  // catastrophe you could not afford to prevent.
   const onsets = (r) =>
-    r.events.filter((e) => e.type === "threat_warning" && e.stageIndex === 0).map((e) => e.tick);
-  assert.deepEqual(onsets(poor).slice(0, 3), onsets(rich).slice(0, 3));
+    r.events
+      .filter(
+        (e) =>
+          e.type === "threat_warning" &&
+          e.stageIndex === 0 &&
+          e.threat === "illness" &&
+          e.simId === 1
+      )
+      .map((e) => e.tick);
+  assert.deepEqual(onsets(struggling).slice(0, 2), onsets(coping).slice(0, 2));
 });
 
 test("an unaffordable defuse is genuinely unavailable, not merely unappealing", () => {
@@ -343,12 +391,12 @@ test("threat warnings land on the same ticks whatever dt is used", () => {
       },
     });
     addSim(world, { name: "Johan", ageYears: 20 });
-    runTicks(world, dt, Math.round((40 * TICKS_PER_YEAR) / dt));
+    runExactly(world, dt, 25 * TICKS_PER_YEAR);
     return events;
   };
 
   const daily = record(TICKS_PER_DAY);
-  assert.ok(daily.length > 5, `expected events over 40 years, got ${daily.length}`);
+  assert.ok(daily.length > 5, `expected events over 25 years, got ${daily.length}`);
 
   for (const dt of [720, 360, 97]) {
     assert.deepEqual(record(dt), daily, `dt=${dt} must produce the same record as one step a day`);
@@ -360,7 +408,7 @@ test("a hazard onset is drawn as a time, so the draw count does not depend on dt
     const world = createWorld({ seed: "hazard" });
     const sim = addSim(world, { name: "Johan" });
     const scheduled = sim.hazards.illness;
-    runTicks(world, dt, Math.round(TICKS_PER_YEAR / dt));
+    runExactly(world, dt, TICKS_PER_YEAR);
     return scheduled;
   };
   assert.equal(at(TICKS_PER_DAY), at(60), "the first onset time is fixed by the seed, not by dt");

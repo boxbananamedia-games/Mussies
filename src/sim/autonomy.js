@@ -13,6 +13,7 @@ import { allAdvertisements, findInteraction } from "./objects.js";
 import { chooseAdvertisement, travelTicks } from "./scoring.js";
 import { resolvePose } from "./poses.js";
 import { tryDefuse } from "./threats.js";
+import { spend, earn } from "./economy.js";
 import { appendMark } from "./marks.js";
 
 // Floating point slack. dt can be fractional, so boundaries are compared with
@@ -130,7 +131,8 @@ export function resolveBoundaries(world, sim) {
     }
 
     applyMotiveDeltas(sim.needs, activity.interaction.advertises.motives);
-    if (activity.interaction.cost > 0) world.money -= activity.interaction.cost;
+    if (activity.interaction.cost > 0) spend(world, sim, activity.interaction.cost);
+    if (activity.interaction.pays > 0) earn(world, sim, activity.interaction.pays);
     release(world, sim, activity.object, activity.interaction);
     sim.activity = null;
     sim.pose = "idle";

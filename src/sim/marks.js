@@ -29,7 +29,7 @@ export const MARK_TYPES = {
     tags: ["loss", "family"],
     effects: {
       motive_decay: { social: -0.4 },
-      interaction_bias: { "any.social_positive": -0.3 },
+      interaction_bias: { "any.social_positive": -0.3, "any.work": -0.2 },
       unlocks: ["drinks_cabinet.drink_alone"],
     },
   },
@@ -59,7 +59,7 @@ export const MARK_TYPES = {
     tags: ["poverty", "family"],
     effects: {
       motive_decay: {},
-      interaction_bias: { "any.social_positive": -0.25, "any.chore": -0.2 },
+      interaction_bias: { "any.social_positive": -0.25, "any.chore": -0.2, "any.work": -0.15 },
       unlocks: [],
     },
   },
@@ -109,7 +109,12 @@ export const MARK_TYPES = {
     tags: ["health"],
     effects: {
       motive_decay: { energy: +0.5, hygiene: +0.2 },
-      interaction_bias: { "any.rest": +0.3 },
+      // The bias against "work" is what makes an illness cost a household
+      // money rather than just mood. Without it a chronically ill sim worked
+      // the same 331 shifts a year as a healthy one, and poverty could never
+      // descend from hardship, which is what section 2.4's propagation table
+      // assumes it does.
+      interaction_bias: { "any.rest": +0.3, "any.work": -0.45 },
       unlocks: [],
     },
   },

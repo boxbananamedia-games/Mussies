@@ -223,6 +223,80 @@ mechanic it illustrates, finite property, is unchanged. (Finding 11)
 The HUD money string `kr 12,480` in section 8 is kept as written. Section 8 is
 authoritative on literal UI strings. (Finding 11)
 
+## Money: required in six places, specified in none. ADDED, not read.
+
+This is the largest thing in this document that the brief does not contain. It
+is recorded as an addition rather than a correction, because none of it is a
+reading of the brief.
+
+The brief requires money in six places:
+
+- section 8, the HUD, one literal string: `Money: kr 12,480`
+- section 2.3: illness "costs money"; debt runs three seasons before foreclosure
+- section 2.4: two of the seven supplied propagation rules key on
+  `householdPovertyYears >= 8`
+- section 3.2: "Property and jobs. Finite."
+- section 3.3: "A dowry transfers"
+- section 6: THE FORTUNE tracks "wealth thresholds"
+
+It then specifies none of it: no starting balance, no income, no expenses, no
+definition of poverty, no statement of whether money belongs to a person or a
+household. Section 12 also defers careers, which removes the obvious earning
+side while keeping every spending side.
+
+**Decided with the user on 2026-08-20, after the gap was raised:**
+
+1. **Income comes from a work interaction, not from the engine.** One object,
+   one shift, no progression tree, no titles, no promotion ladder, which keeps
+   it inside section 12's exclusion of "careers with progression trees". Income
+   is therefore something a sim chooses inside the advertisement system.
+2. **Money is owned per person and pooled by the household.** Spending draws
+   from the actor, then the shared pot, then relatives. Individual ownership is
+   what gives inheritance and dowry in Phase 5 something real to move.
+
+Everything below this line is a tuning value, not a design decision, and each
+was calibrated by measurement rather than guessed:
+
+- Opening balance 12,480, the one literal number the brief supplies.
+- A shift is 8 in-game hours and pays 450. Minimum age 18, which is not a
+  career, just the fact that a child cannot take a shift.
+- Upkeep is charged monthly: 6,000 base plus 3,500 per member beyond the first.
+  Upkeep scaling with the household is the load bearing part, see below.
+- Poverty line is one month's upkeep. Savings target is three months', and the
+  shortfall against it is what makes a sim want to work.
+- A doctor visit costs 800. Settling debts costs 500.
+
+### Three findings that shaped it, kept so they are not rediscovered
+
+**Poverty cannot come from a Mark. It has to come from dependents.** The wage
+pull is a negative feedback controller: a sim works until the savings target is
+met and then stops. So any Mark making a sim reluctant to work only makes them
+work later, and the controller still converges on the same balance. Measured
+over 60 years, a healthy adult, a chronically ill one, a grieving one and a
+resentful one produced byte identical outcomes: 214 shifts a year and kr 16,030
+left, every time. A household only becomes poor when its outgoings outrun what
+its earners can physically cover, which means people who consume upkeep and
+cannot work. That is why upkeep scales per member, and it is exactly the story
+section 2.4 wants, where poverty settles on children and becomes "resentful"
+and "frugal" a generation later. Verified: one adult with six young children
+passes eight household poverty years, so the section 2.4 threshold is reachable.
+
+**A Mark has to be able to reach the decision to go to work.** The wage and
+defuse pulls are additive, so `trait_multiplier` originally did not apply to
+them, and a Mark biasing against the "work" tag changed nothing: a chronically
+ill sim worked 3,308 shifts a decade against a healthy sim's 3,309. Illness
+with no economic consequence breaks the chain the propagation table assumes.
+`trait_multiplier` now applies to the pulls as well as to the motive sum.
+
+**Needs can touch zero mid-interaction, and that is section 2.2 behaving as
+written.** Deltas apply on completion, so during an eight hour sleep Energy
+keeps falling and only jumps at the end. Once work delays bedtime, Energy
+reaches zero in the small hours and is back at 75 on waking. It is harmless in
+the simulation but it will be visible on the HUD as an empty bar on a sleeping
+sim, and it is worth a decision at the Phase 1 gate: either accept it, or apply
+deltas continuously across an interaction's duration, which would read better
+and would depart from section 2.2's "applies the deltas on completion".
+
 ## Not corrections, but recorded here so they are not re-litigated
 
 - Language is plain ESM JavaScript, no build step.

@@ -8,6 +8,11 @@
 
 import { NEEDS } from "./needs.js";
 import { isPose } from "./poses.js";
+import { TICKS_PER_YEAR } from "./time.js";
+
+function simAgeYears(sim) {
+  return sim.ageTicks / TICKS_PER_YEAR;
+}
 
 /**
  * Normalise and validate one interaction declaration.
@@ -35,6 +40,14 @@ export function defineInteraction(decl) {
     //   locked hidden until a Mark unlocks it, per the Mark effects `unlocks`.
     cost = 0,
     locked = false,
+    // Income. Decided with the user 2026-08-20: money is earned through a work
+    // interaction, so income is something a sim chooses inside the
+    // advertisement system rather than a number the engine grants.
+    pays = 0,
+    // Working age. Not a career tree, which BRIEF section 12 excludes: just the
+    // fact that a child cannot take a shift, which is what lets a household
+    // have dependents and therefore become poor.
+    minAge = 0,
   } = decl;
 
   if (!id || typeof id !== "string") throw new Error("interaction: id must be a string");
@@ -70,6 +83,8 @@ export function defineInteraction(decl) {
     capacity,
     cost,
     locked,
+    pays,
+    minAge,
     // Not in the brief's example, added under the rule the brief itself sets:
     // traits and Marks need something to bias against that is not an object id.
     tags: Object.freeze([...tags]),
@@ -84,6 +99,7 @@ export function defineInteraction(decl) {
  * true for now and the shape is what matters.
  */
 export function meetsRequirements(sim, interaction) {
+  if (interaction.minAge > 0 && simAgeYears(sim) < interaction.minAge) return false;
   const { skill, item } = interaction.requires;
   if (skill !== null && !(sim.skills?.[skill] > 0)) return false;
   if (item !== null && !(sim.inventory?.[item] > 0)) return false;
